@@ -470,7 +470,7 @@
 
       document.getElementById("statusText").textContent = "Refreshing...";
       try {
-        const csvUrl = `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(GOOGLE_SHEET_TAB)}`;
+        const csvUrl = `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:csv&headers=0&sheet=${encodeURIComponent(GOOGLE_SHEET_TAB)}`;
         const res = await fetch(csvUrl, { cache: "no-store" });
         if (!res.ok) throw new Error("Unable to fetch Google Sheet timings.");
         const csvText = await res.text();
