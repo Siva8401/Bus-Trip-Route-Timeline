@@ -1,0 +1,890 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <title>Puducherry Bus Timings</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background-color: #eef2f6;
+      color: #0f172a;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .route-badge {
+      background: linear-gradient(135deg, #0f4c81 0%, #1d6fb8 100%);
+    }
+    .timeline-line {
+      position: absolute;
+      left: 20px;
+      top: 20px;
+      bottom: 20px;
+      width: 2px;
+      background-color: #cbd5e1;
+    }
+    .tap-card:active {
+      transform: scale(0.985);
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- Sticky Mobile-First Header -->
+  <header class="bg-[#0f4c81] text-white shadow-md sticky top-0 z-30">
+    <div class="max-w-xl mx-auto px-3 py-3 flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <!-- Back Button (shown automatically on every step after home) -->
+        <button id="headerBackBtn" type="button"
+          class="hidden items-center gap-1 bg-white/15 hover:bg-white/25 active:bg-white/30 transition rounded-xl px-2.5 py-2 text-xs font-semibold shrink-0 cursor-pointer"
+          aria-label="Go back">
+          <i data-lucide="arrow-left" class="w-4 h-4"></i>
+          <span>Back</span>
+        </button>
+
+        <!-- Home Icon (shown on home screen) -->
+        <div id="headerLogo" class="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
+          <i data-lucide="bus" class="w-5 h-5 text-amber-300"></i>
+        </div>
+
+        <div class="min-w-0">
+          <h1 id="headerTitle" class="text-base font-bold leading-tight truncate">Puducherry Bus Timings</h1>
+          <p class="text-[11px] text-blue-100 flex items-center gap-1.5 truncate">
+            <span id="statusDot" class="inline-block w-1.5 h-1.5 rounded-full bg-amber-300 shrink-0"></span>
+            <span id="statusText" class="truncate">Loading...</span>
+          </p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button id="refreshBtn" type="button"
+          class="bg-white/15 hover:bg-white/25 active:bg-white/30 transition rounded-xl p-2 cursor-pointer"
+          title="Refresh timings" aria-label="Refresh timings">
+          <i data-lucide="refresh-cw" class="w-4 h-4"></i>
+        </button>
+        <button id="toggleFormatBtn" type="button"
+          class="bg-white/15 hover:bg-white/25 active:bg-white/30 transition rounded-xl px-2.5 py-2 text-xs font-bold tracking-wide cursor-pointer"
+          title="Switch between 12-hour and 24-hour clock">
+          12H
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Mobile App Container -->
+  <main class="max-w-xl w-full mx-auto px-3.5 py-4 flex-1">
+
+    <!-- Error Banner (only visible if live Google Sheet fetch fails) -->
+    <div id="errorBanner" class="hidden mb-3.5 bg-rose-50 border border-rose-200 text-rose-800 rounded-xl p-3 text-xs flex items-center gap-2">
+      <i data-lucide="alert-circle" class="w-4 h-4 shrink-0 text-rose-600"></i>
+      <span id="errorBannerText">Could not load live timings.</span>
+    </div>
+
+    <!-- STEP 1: HOME (Route Numbers Displayed First) -->
+    <section id="view-home" class="space-y-4">
+      <!-- Quick Search + Live Clock Row -->
+      <div class="space-y-2.5">
+        <div class="relative">
+          <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2"></i>
+          <input id="routeSearchInput" type="text"
+            placeholder="Search Route No. (e.g. 46A) or place..."
+            class="w-full pl-10 pr-4 py-3 bg-white border border-slate-200 rounded-2xl text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-[#0f4c81]/30 focus:border-[#0f4c81]" />
+        </div>
+
+        <button id="goToStopsBtn" type="button"
+          class="tap-card w-full bg-white hover:bg-blue-50/50 border border-slate-200 rounded-2xl px-4 py-3 shadow-sm flex items-center justify-between transition cursor-pointer">
+          <div class="flex items-center gap-3">
+            <div class="w-9 h-9 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center">
+              <i data-lucide="map-pin" class="w-4 h-4"></i>
+            </div>
+            <div class="text-left">
+              <p class="text-sm font-bold text-slate-900">Find buses by Stop / Place</p>
+              <p class="text-[11px] text-slate-500">See every bus arriving at your stop</p>
+            </div>
+          </div>
+          <i data-lucide="chevron-right" class="w-5 h-5 text-slate-400"></i>
+        </button>
+      </div>
+
+      <!-- Section Heading -->
+      <div class="flex items-center justify-between px-1">
+        <h2 class="text-xs font-bold uppercase tracking-wider text-slate-500">Select Route Number</h2>
+        <span id="routeCountLabel" class="text-xs font-medium text-slate-500">0 routes</span>
+      </div>
+
+      <!-- Route Number Grid -->
+      <div id="routeGrid" class="grid grid-cols-2 gap-3"></div>
+    </section>
+
+    <!-- STEP 2: ROUTE TIMETABLE DETAIL -->
+    <section id="view-route" class="hidden space-y-3.5">
+      <div id="routeDetailCard" class="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden"></div>
+
+      <button type="button" data-action="back"
+        class="tap-card w-full bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 rounded-2xl py-3 text-sm font-semibold flex items-center justify-center gap-2 shadow-sm cursor-pointer">
+        <i data-lucide="arrow-left" class="w-4 h-4"></i>
+        <span id="routeBackBtnLabel">Back to Routes</span>
+      </button>
+    </section>
+
+    <!-- STEP 3: SEARCH BY STOP -->
+    <section id="view-stops" class="hidden space-y-4">
+      <div class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
+        <label for="stopSearchInput" class="block text-xs font-bold uppercase tracking-wider text-slate-500">
+          Choose or search a stop
+        </label>
+        <div class="relative">
+          <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2"></i>
+          <input id="stopSearchInput" type="text"
+            placeholder="Type stop name (e.g. VILLIANUR)..."
+            class="w-full pl-10 pr-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[#0f4c81]/30 focus:border-[#0f4c81]" />
+        </div>
+      </div>
+
+      <div class="flex items-center justify-between px-1">
+        <h2 class="text-xs font-bold uppercase tracking-wider text-slate-500">Stops</h2>
+        <span id="stopCountLabel" class="text-xs font-medium text-slate-500">0 stops</span>
+      </div>
+
+      <div id="stopsList" class="space-y-2"></div>
+
+      <button type="button" data-action="back"
+        class="tap-card w-full bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 rounded-2xl py-3 text-sm font-semibold flex items-center justify-center gap-2 shadow-sm cursor-pointer">
+        <i data-lucide="arrow-left" class="w-4 h-4"></i>
+        Back to Routes
+      </button>
+    </section>
+
+    <!-- STEP 4: BUSES AT SELECTED STOP -->
+    <section id="view-stop-detail" class="hidden space-y-3.5">
+      <div class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm flex items-center justify-between gap-3">
+        <div class="min-w-0">
+          <p class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Selected Stop</p>
+          <h2 id="selectedStopHeading" class="text-lg font-extrabold text-slate-900 truncate">—</h2>
+        </div>
+        <label class="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 bg-slate-50 border border-slate-200 px-3 py-2 rounded-xl cursor-pointer shrink-0">
+          <input id="onlyUpcomingToggle" type="checkbox" class="rounded border-slate-300 text-[#0f4c81] focus:ring-[#0f4c81]" />
+          Upcoming
+        </label>
+      </div>
+
+      <div id="stopBusesList" class="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden"></div>
+
+      <button type="button" data-action="back"
+        class="tap-card w-full bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 rounded-2xl py-3 text-sm font-semibold flex items-center justify-center gap-2 shadow-sm cursor-pointer">
+        <i data-lucide="arrow-left" class="w-4 h-4"></i>
+        Back to Stops
+      </button>
+    </section>
+
+  </main>
+
+  <footer class="border-t border-slate-200 bg-white py-3.5 mt-4">
+    <div class="max-w-xl mx-auto px-4 flex items-center justify-between text-[11px] text-slate-500">
+      <span id="liveClockFooter">Clock: --:--</span>
+      <span id="footerStats">0 routes</span>
+    </div>
+  </footer>
+
+  <!-- Toast -->
+  <div id="toast" class="fixed bottom-5 left-1/2 -translate-x-1/2 bg-slate-900 text-white text-xs font-medium px-4 py-2.5 rounded-xl shadow-lg opacity-0 pointer-events-none transition-opacity duration-200 z-50">
+    Updated
+  </div>
+
+  <script>
+    // =========================================================================
+    // PASTE YOUR PUBLIC GOOGLE SHEET URL BELOW (Share: Anyone with link -> Viewer)
+    // =========================================================================
+    const GOOGLE_SHEET_URL = "";
+    const GOOGLE_SHEET_TAB = "MASTER";
+
+    // =========================================================================
+    // APP STATE & NAVIGATION STACK (Every step supports Back!)
+    // =========================================================================
+    const state = {
+      routes: [],
+      navStack: [{ view: "home" }],
+      routeSearch: "",
+      stopSearch: "",
+      onlyUpcoming: false,
+      use24Hour: false,
+      isLiveSheet: false
+    };
+
+    try {
+      if (localStorage.getItem("py_bus_fmt") === "24") state.use24Hour = true;
+    } catch (_) {}
+
+    function currentStep() {
+      return state.navStack[state.navStack.length - 1];
+    }
+
+    function navigateTo(step) {
+      state.navStack.push(step);
+      try {
+        history.pushState({ depth: state.navStack.length }, "");
+      } catch (_) {}
+      renderView();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+
+    function goBack(fromPopState = false) {
+      if (state.navStack.length > 1) {
+        state.navStack.pop();
+        renderView();
+        window.scrollTo({ top: 0, behavior: "smooth" });
+        if (!fromPopState) {
+          try {
+            if (history.state && history.state.depth > state.navStack.length) {
+              history.back();
+            }
+          } catch (_) {}
+        }
+      }
+    }
+
+    window.addEventListener("popstate", () => {
+      if (state.navStack.length > 1) {
+        goBack(true);
+      }
+    });
+
+    // =========================================================================
+    // TIME & HELPERS
+    // =========================================================================
+    function getNowMinutes() {
+      const now = new Date();
+      return now.getHours() * 60 + now.getMinutes();
+    }
+
+    function parseTimeToMinutes(time24, time12) {
+      if (time24 && /^\d{1,2}:\d{2}/.test(time24.trim())) {
+        const [h, m] = time24.trim().split(":").map(Number);
+        if (!Number.isNaN(h) && !Number.isNaN(m)) return h * 60 + m;
+      }
+      if (time12) {
+        const match = time12.trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+        if (match) {
+          let h = Number(match[1]);
+          const m = Number(match[2]);
+          const ampm = match[3].toUpperCase();
+          if (ampm === "PM" && h !== 12) h += 12;
+          if (ampm === "AM" && h === 12) h = 0;
+          return h * 60 + m;
+        }
+      }
+      return 9999;
+    }
+
+    function formatDisplayTime(stop) {
+      if (state.use24Hour) {
+        return stop.time24 || stop.time12 || "--:--";
+      }
+      if (stop.time12) return stop.time12;
+      if (stop.time24) {
+        const [h, m] = stop.time24.split(":").map(Number);
+        const ampm = h >= 12 ? "PM" : "AM";
+        const hr12 = h % 12 || 12;
+        return `${String(hr12).padStart(2, "0")}:${String(m).padStart(2, "0")} ${ampm}`;
+      }
+      return "--:--";
+    }
+
+    function formatCountdown(mins) {
+      const diff = mins - getNowMinutes();
+      if (diff < 0) return { label: "Departed", upcoming: false };
+      if (diff === 0) return { label: "Now", upcoming: true };
+      if (diff < 60) return { label: `in ${diff} min`, upcoming: true };
+      const h = Math.floor(diff / 60);
+      const m = diff % 60;
+      return { label: m ? `in ${h}h ${m}m` : `in ${h}h`, upcoming: true };
+    }
+
+    function updateClock() {
+      const now = new Date();
+      let formatted = "";
+      if (state.use24Hour) {
+        formatted = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+      } else {
+        const ampm = now.getHours() >= 12 ? "PM" : "AM";
+        const hr = now.getHours() % 12 || 12;
+        formatted = `${String(hr).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")} ${ampm}`;
+      }
+      document.getElementById("liveClockFooter").textContent = `Time: ${formatted}`;
+    }
+
+    function escapeHtml(str) {
+      return String(str || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function showToast(msg) {
+      const toast = document.getElementById("toast");
+      toast.textContent = msg;
+      toast.classList.remove("opacity-0", "pointer-events-none");
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(() => {
+        toast.classList.add("opacity-0", "pointer-events-none");
+      }, 2200);
+    }
+
+    function copyToClipboard(text, message) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => showToast(message)).catch(() => fallbackCopy(text, message));
+      } else {
+        fallbackCopy(text, message);
+      }
+    }
+
+    function fallbackCopy(text, message) {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand("copy");
+        showToast(message);
+      } catch (_) {
+        showToast("Could not copy.");
+      }
+      document.body.removeChild(ta);
+    }
+
+    // =========================================================================
+    // GOOGLE SHEET CSV LOADER
+    // =========================================================================
+    function extractSheetId(input) {
+      const trimmed = String(input || "").trim();
+      if (!trimmed) return "";
+      const match = trimmed.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
+      if (match) return match[1];
+      if (/^[a-zA-Z0-9-_]{20,}$/.test(trimmed)) return trimmed;
+      return "";
+    }
+
+    function parseCSV(text) {
+      const rows = [];
+      let row = [];
+      let field = "";
+      let inQuotes = false;
+
+      for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        const next = text[i + 1];
+        if (inQuotes) {
+          if (ch === '"' && next === '"') {
+            field += '"';
+            i++;
+          } else if (ch === '"') {
+            inQuotes = false;
+          } else {
+            field += ch;
+          }
+        } else {
+          if (ch === '"') {
+            inQuotes = true;
+          } else if (ch === ",") {
+            row.push(field);
+            field = "";
+          } else if (ch === "\n" || (ch === "\r" && next === "\n")) {
+            row.push(field);
+            rows.push(row);
+            row = [];
+            field = "";
+            if (ch === "\r") i++;
+          } else if (ch === "\r") {
+            row.push(field);
+            rows.push(row);
+            row = [];
+            field = "";
+          } else {
+            field += ch;
+          }
+        }
+      }
+      if (field.length > 0 || row.length > 0) {
+        row.push(field);
+        rows.push(row);
+      }
+      return rows;
+    }
+
+    function masterCsvToRoutes(csvText) {
+      const rows = parseCSV(csvText);
+      if (rows.length < 4) {
+        throw new Error("Sheet needs at least 4 rows (Rows 1–3 headers + Row 4+ timings).");
+      }
+      const parsedRoutes = [];
+      const maxCols = Math.max(rows[0].length, rows[1].length, rows[2].length);
+
+      for (let col = 2; col < maxCols; col++) {
+        const vehicleNumber = (rows[0][col] || "").trim();
+        const routeName = (rows[1][col] || "").replace(/\s+/g, " ").trim();
+        const routeNo = (rows[2][col] || "").trim();
+        if (!routeNo) continue;
+
+        const stops = [];
+        for (let r = 3; r < rows.length; r++) {
+          const place = ((rows[r] && rows[r][col]) || "").trim();
+          if (!place) continue;
+          const time12 = ((rows[r] && rows[r][0]) || "").trim();
+          const time24 = ((rows[r] && rows[r][1]) || "").trim();
+          stops.push({ time12, time24, place });
+        }
+
+        stops.sort((a, b) => parseTimeToMinutes(a.time24, a.time12) - parseTimeToMinutes(b.time24, b.time12));
+        parsedRoutes.push({
+          routeNo,
+          vehicleNumber: vehicleNumber || "—",
+          routeName: routeName || "Route " + routeNo,
+          stops
+        });
+      }
+
+      if (!parsedRoutes.length) {
+        throw new Error("No routes found in Row 3 starting from Column C.");
+      }
+      return parsedRoutes;
+    }
+
+    async function loadLiveSheet(showToastOnDone) {
+      const sheetId = extractSheetId(GOOGLE_SHEET_URL);
+      const errorBanner = document.getElementById("errorBanner");
+      const errorText = document.getElementById("errorBannerText");
+
+      if (!sheetId) {
+        state.isLiveSheet = false;
+        errorBanner.classList.add("hidden");
+        renderView();
+        return;
+      }
+
+      document.getElementById("statusText").textContent = "Refreshing...";
+      try {
+        const csvUrl = `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(GOOGLE_SHEET_TAB)}`;
+        const res = await fetch(csvUrl, { cache: "no-store" });
+        if (!res.ok) throw new Error("Unable to fetch Google Sheet timings.");
+        const csvText = await res.text();
+        if (csvText.trim().startsWith("<!DOCTYPE") || csvText.trim().startsWith("<html")) {
+          throw new Error("Sheet is not public. Set sharing to 'Anyone with the link → Viewer'.");
+        }
+        const parsed = masterCsvToRoutes(csvText);
+        state.routes = parsed;
+        state.isLiveSheet = true;
+        errorBanner.classList.add("hidden");
+        renderView();
+        if (showToastOnDone) showToast(`Refreshed ${parsed.length} routes`);
+      } catch (err) {
+        state.isLiveSheet = false;
+        errorText.textContent = err.message || "Could not load live timings.";
+        errorBanner.classList.remove("hidden");
+        renderView();
+      }
+    }
+
+    // =========================================================================
+    // DATA HELPERS
+    // =========================================================================
+    function getFilteredRoutes() {
+      const q = state.routeSearch.trim().toLowerCase();
+      if (!q) return state.routes;
+      return state.routes.filter((r) => {
+        if (r.routeNo.toLowerCase().includes(q)) return true;
+        if (r.routeName.toLowerCase().includes(q)) return true;
+        if (r.vehicleNumber.toLowerCase().includes(q)) return true;
+        return r.stops.some((s) => s.place.toLowerCase().includes(q));
+      });
+    }
+
+    function getAllUniqueStops() {
+      const counts = new Map();
+      state.routes.forEach((r) => {
+        r.stops.forEach((s) => {
+          const name = s.place.trim().toUpperCase();
+          if (!name) return;
+          counts.set(name, (counts.get(name) || 0) + 1);
+        });
+      });
+      return Array.from(counts.entries())
+        .sort((a, b) => a[0].localeCompare(b[0]));
+    }
+
+    // =========================================================================
+    // RENDERERS
+    // =========================================================================
+    function updateChrome() {
+      const step = currentStep();
+      const backBtn = document.getElementById("headerBackBtn");
+      const logo = document.getElementById("headerLogo");
+      const title = document.getElementById("headerTitle");
+      const dot = document.getElementById("statusDot");
+      const status = document.getElementById("statusText");
+
+      document.getElementById("toggleFormatBtn").textContent = state.use24Hour ? "24H" : "12H";
+      document.getElementById("footerStats").textContent = `${state.routes.length} routes`;
+
+      const isHome = step.view === "home";
+      backBtn.classList.toggle("hidden", isHome);
+      backBtn.classList.toggle("inline-flex", !isHome);
+      logo.classList.toggle("hidden", !isHome);
+
+      if (step.view === "home") {
+        title.textContent = "Puducherry Bus Timings";
+      } else if (step.view === "route") {
+        title.textContent = `Route ${step.routeNo}`;
+      } else if (step.view === "stops") {
+        title.textContent = "Find by Stop";
+      } else if (step.view === "stop-detail") {
+        title.textContent = step.stopName;
+      }
+
+      if (state.isLiveSheet) {
+        dot.className = "inline-block w-1.5 h-1.5 rounded-full bg-emerald-300 shrink-0";
+        status.textContent = `Live schedule · ${state.routes.length} routes`;
+      } else if (!extractSheetId(GOOGLE_SHEET_URL)) {
+        dot.className = "inline-block w-1.5 h-1.5 rounded-full bg-amber-300 shrink-0";
+        status.textContent = "Google Sheet URL not set";
+      } else {
+        dot.className = "inline-block w-1.5 h-1.5 rounded-full bg-rose-300 shrink-0";
+        status.textContent = "Schedule unavailable";
+      }
+    }
+
+    function renderHome() {
+      const filtered = getFilteredRoutes();
+      document.getElementById("routeCountLabel").textContent = `${filtered.length} ${filtered.length === 1 ? "route" : "routes"}`;
+      const grid = document.getElementById("routeGrid");
+
+      if (!state.routes.length) {
+        const hasUrl = Boolean(extractSheetId(GOOGLE_SHEET_URL));
+        grid.innerHTML = `
+          <div class="col-span-2 bg-white border border-dashed border-slate-300 rounded-2xl p-8 text-center space-y-2">
+            <p class="text-sm font-bold text-slate-800">${hasUrl ? "Loading live timings..." : "Connect your Google Sheet"}</p>
+            <p class="text-xs text-slate-500">
+              ${hasUrl
+                ? "Fetching the MASTER tab. Tap Refresh if it takes more than a few seconds."
+                : "Open index.html and paste your public Google Sheet link into GOOGLE_SHEET_URL."}
+            </p>
+          </div>`;
+        return;
+      }
+
+      if (!filtered.length) {
+        grid.innerHTML = `
+          <div class="col-span-2 bg-white border border-dashed border-slate-300 rounded-2xl p-8 text-center text-sm text-slate-500">
+            No routes match "<strong>${escapeHtml(state.routeSearch)}</strong>".
+          </div>`;
+        return;
+      }
+
+      const nowMins = getNowMinutes();
+
+      grid.innerHTML = filtered.map((r) => {
+        const nextStop = r.stops.find((s) => parseTimeToMinutes(s.time24, s.time12) >= nowMins);
+        return `
+          <button type="button" data-open-route="${escapeHtml(r.routeNo)}"
+            class="tap-card open-route-btn bg-white hover:border-[#0f4c81] border border-slate-200 rounded-2xl p-4 shadow-sm transition text-left flex flex-col justify-between gap-2.5 cursor-pointer min-h-[126px]">
+            <div class="flex items-start justify-between gap-2">
+              <div class="route-badge text-white font-extrabold text-xl tracking-tight px-3 py-1.5 rounded-xl shadow-sm">
+                ${escapeHtml(r.routeNo)}
+              </div>
+              <i data-lucide="chevron-right" class="w-4 h-4 text-slate-300 mt-1 shrink-0"></i>
+            </div>
+            <div class="space-y-1">
+              <p class="text-xs font-bold text-slate-800 leading-snug line-clamp-2">${escapeHtml(r.routeName)}</p>
+              <p class="text-[11px] font-medium ${nextStop ? "text-emerald-700" : "text-slate-400"}">
+                ${nextStop ? `Next: ${escapeHtml(formatDisplayTime(nextStop))}` : "Done for today"}
+              </p>
+            </div>
+          </button>`;
+      }).join("");
+
+      grid.querySelectorAll(".open-route-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          navigateTo({ view: "route", routeNo: btn.getAttribute("data-open-route") });
+        });
+      });
+    }
+
+    function renderRouteDetail(routeNo) {
+      const card = document.getElementById("routeDetailCard");
+      const route = state.routes.find((r) => r.routeNo === routeNo);
+      const prev = state.navStack.length > 1 ? state.navStack[state.navStack.length - 2] : { view: "home" };
+      document.getElementById("routeBackBtnLabel").textContent =
+        prev.view === "stop-detail" ? `Back to ${prev.stopName}` : "Back to Routes";
+
+      if (!route) {
+        card.innerHTML = `<div class="p-8 text-center text-sm text-slate-500">Route not found.</div>`;
+        return;
+      }
+
+      let highlightedNext = false;
+
+      const stopsHtml = route.stops.length
+        ? route.stops.map((s) => {
+            const mins = parseTimeToMinutes(s.time24, s.time12);
+            const cd = formatCountdown(mins);
+            let isNext = false;
+            if (cd.upcoming && !highlightedNext) {
+              isNext = true;
+              highlightedNext = true;
+            }
+            const dotClass = isNext
+              ? "bg-amber-500 ring-4 ring-amber-100"
+              : cd.upcoming
+                ? "bg-[#0f4c81]"
+                : "bg-slate-300";
+
+            return `
+              <div class="relative flex items-center gap-3.5 py-3 px-4 rounded-xl ${isNext ? "bg-amber-50/80" : ""}">
+                <div class="relative z-10 w-2.5 h-2.5 rounded-full shrink-0 ${dotClass}"></div>
+                <div class="w-20 shrink-0 font-bold text-sm tabular-nums ${cd.upcoming ? "text-slate-900" : "text-slate-400"}">
+                  ${escapeHtml(formatDisplayTime(s))}
+                </div>
+                <div class="flex-1 min-w-0">
+                  <p class="text-sm font-semibold ${cd.upcoming ? "text-slate-900" : "text-slate-500"}">
+                    ${escapeHtml(s.place)}
+                  </p>
+                </div>
+                <div class="shrink-0">
+                  ${isNext
+                    ? `<span class="text-[10px] font-bold bg-amber-500 text-white px-2 py-0.5 rounded-full">NEXT · ${escapeHtml(cd.label)}</span>`
+                    : cd.upcoming
+                      ? `<span class="text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full">${escapeHtml(cd.label)}</span>`
+                      : `<span class="text-[10px] text-slate-400">Departed</span>`}
+                </div>
+              </div>`;
+          }).join("")
+        : `<div class="p-6 text-center text-sm text-slate-500">No stop timings entered for this route yet.</div>`;
+
+      card.innerHTML = `
+        <div class="bg-gradient-to-r from-[#0f4c81] to-[#1a67ab] text-white p-5">
+          <div class="flex items-start justify-between gap-3">
+            <div class="min-w-0">
+              <div class="flex items-center gap-2 mb-2 flex-wrap">
+                <span class="bg-amber-400 text-slate-950 font-extrabold text-sm px-3 py-0.5 rounded-lg">
+                  ${escapeHtml(route.routeNo)}
+                </span>
+                <span class="bg-white/15 text-blue-50 text-xs font-medium px-2.5 py-1 rounded-lg">
+                  Vehicle: ${escapeHtml(route.vehicleNumber)}
+                </span>
+              </div>
+              <h2 class="text-base font-bold leading-snug">${escapeHtml(route.routeName)}</h2>
+            </div>
+            <button id="copyRouteBtn" type="button"
+              class="shrink-0 bg-white/15 hover:bg-white/25 transition rounded-xl px-3 py-2 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer">
+              <i data-lucide="share-2" class="w-3.5 h-3.5"></i>
+              Copy
+            </button>
+          </div>
+        </div>
+
+        <div class="p-3">
+          <div class="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-400 px-4 pb-2">
+            <span>Timings (${route.stops.length})</span>
+            <span>Status</span>
+          </div>
+          <div class="relative">
+            ${route.stops.length > 1 ? '<div class="timeline-line"></div>' : ''}
+            ${stopsHtml}
+          </div>
+        </div>
+      `;
+
+      const copyBtn = document.getElementById("copyRouteBtn");
+      if (copyBtn) {
+        copyBtn.addEventListener("click", () => {
+          const text = `Route ${route.routeNo} (${route.vehicleNumber}) — ${route.routeName}\n` +
+            route.stops.map((s) => `${formatDisplayTime(s)} - ${s.place}`).join("\n");
+          copyToClipboard(text, `Copied Route ${route.routeNo}`);
+        });
+      }
+    }
+
+    function renderStopsList() {
+      const q = state.stopSearch.trim().toLowerCase();
+      const all = getAllUniqueStops().filter(([name]) => !q || name.toLowerCase().includes(q));
+      document.getElementById("stopCountLabel").textContent = `${all.length} ${all.length === 1 ? "stop" : "stops"}`;
+      const list = document.getElementById("stopsList");
+
+      if (!all.length) {
+        list.innerHTML = `
+          <div class="bg-white border border-dashed border-slate-300 rounded-2xl p-6 text-center text-sm text-slate-500">
+            No stops match "<strong>${escapeHtml(state.stopSearch)}</strong>".
+          </div>`;
+        return;
+      }
+
+      list.innerHTML = all.map(([name, count]) => `
+        <button type="button" data-open-stop="${escapeHtml(name)}"
+          class="tap-card open-stop-btn w-full bg-white hover:border-[#0f4c81] border border-slate-200 rounded-2xl px-4 py-3.5 shadow-sm flex items-center justify-between transition cursor-pointer">
+          <div class="flex items-center gap-3 min-w-0">
+            <div class="w-8 h-8 rounded-lg bg-blue-50 text-[#0f4c81] flex items-center justify-center shrink-0">
+              <i data-lucide="map-pin" class="w-4 h-4"></i>
+            </div>
+            <span class="text-sm font-bold text-slate-900 truncate">${escapeHtml(name)}</span>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <span class="text-xs font-medium text-slate-500">${count} buses</span>
+            <i data-lucide="chevron-right" class="w-4 h-4 text-slate-300"></i>
+          </div>
+        </button>`).join("");
+
+      list.querySelectorAll(".open-stop-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          navigateTo({ view: "stop-detail", stopName: btn.getAttribute("data-open-stop") });
+        });
+      });
+    }
+
+    function renderStopDetail(stopName) {
+      document.getElementById("selectedStopHeading").textContent = stopName;
+      const list = document.getElementById("stopBusesList");
+      const target = stopName.trim().toUpperCase();
+
+      const matches = [];
+      state.routes.forEach((r) => {
+        r.stops.forEach((s) => {
+          if (s.place.trim().toUpperCase() === target) {
+            const mins = parseTimeToMinutes(s.time24, s.time12);
+            const cd = formatCountdown(mins);
+            if (state.onlyUpcoming && !cd.upcoming) return;
+            matches.push({ routeNo: r.routeNo, vehicleNumber: r.vehicleNumber, routeName: r.routeName, stop: s, mins, cd });
+          }
+        });
+      });
+
+      matches.sort((a, b) => a.mins - b.mins);
+
+      if (!matches.length) {
+        list.innerHTML = `
+          <div class="p-8 text-center text-sm text-slate-500">
+            No ${state.onlyUpcoming ? "upcoming " : ""}buses listed for this stop.
+          </div>`;
+        return;
+      }
+
+      list.innerHTML = `<div class="divide-y divide-slate-100">` +
+        matches.map((m) => `
+          <button type="button" data-open-route="${escapeHtml(m.routeNo)}"
+            class="tap-card open-route-from-stop w-full text-left px-4 py-3.5 hover:bg-slate-50 transition flex items-center gap-3 cursor-pointer">
+            <div class="route-badge text-white text-sm font-extrabold w-12 h-11 rounded-xl flex items-center justify-center shrink-0">
+              ${escapeHtml(m.routeNo)}
+            </div>
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-2">
+                <span class="text-sm font-extrabold tabular-nums ${m.cd.upcoming ? "text-[#0f4c81]" : "text-slate-400"}">
+                  ${escapeHtml(formatDisplayTime(m.stop))}
+                </span>
+                ${m.cd.upcoming
+                  ? `<span class="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full">${escapeHtml(m.cd.label)}</span>`
+                  : `<span class="text-[10px] text-slate-400">Departed</span>`}
+              </div>
+              <p class="text-[11px] text-slate-500 truncate mt-0.5">${escapeHtml(m.routeName)}</p>
+            </div>
+            <i data-lucide="chevron-right" class="w-4 h-4 text-slate-300 shrink-0"></i>
+          </button>`).join("") +
+        `</div>`;
+
+      list.querySelectorAll(".open-route-from-stop").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          navigateTo({ view: "route", routeNo: btn.getAttribute("data-open-route") });
+        });
+      });
+    }
+
+    function renderView() {
+      const step = currentStep();
+      updateChrome();
+
+      document.getElementById("view-home").classList.toggle("hidden", step.view !== "home");
+      document.getElementById("view-route").classList.toggle("hidden", step.view !== "route");
+      document.getElementById("view-stops").classList.toggle("hidden", step.view !== "stops");
+      document.getElementById("view-stop-detail").classList.toggle("hidden", step.view !== "stop-detail");
+
+      if (step.view === "home") {
+        renderHome();
+      } else if (step.view === "route") {
+        renderRouteDetail(step.routeNo);
+      } else if (step.view === "stops") {
+        renderStopsList();
+      } else if (step.view === "stop-detail") {
+        renderStopDetail(step.stopName);
+      }
+
+      if (window.lucide) lucide.createIcons();
+    }
+
+    // =========================================================================
+    // EVENT LISTENERS
+    // =========================================================================
+    document.getElementById("headerBackBtn").addEventListener("click", () => goBack(false));
+
+    document.querySelectorAll('[data-action="back"]').forEach((btn) => {
+      btn.addEventListener("click", () => goBack(false));
+    });
+
+    document.getElementById("goToStopsBtn").addEventListener("click", () => {
+      navigateTo({ view: "stops" });
+    });
+
+    document.getElementById("routeSearchInput").addEventListener("input", (e) => {
+      state.routeSearch = e.target.value;
+      renderHome();
+      if (window.lucide) lucide.createIcons();
+    });
+
+    document.getElementById("stopSearchInput").addEventListener("input", (e) => {
+      state.stopSearch = e.target.value;
+      renderStopsList();
+      if (window.lucide) lucide.createIcons();
+    });
+
+    document.getElementById("onlyUpcomingToggle").addEventListener("change", (e) => {
+      state.onlyUpcoming = e.target.checked;
+      if (currentStep().view === "stop-detail") {
+        renderStopDetail(currentStep().stopName);
+        if (window.lucide) lucide.createIcons();
+      }
+    });
+
+    document.getElementById("refreshBtn").addEventListener("click", () => {
+      if (GOOGLE_SHEET_URL) {
+        loadLiveSheet(true);
+      } else {
+        renderView();
+        showToast("Updated view");
+      }
+    });
+
+    document.getElementById("toggleFormatBtn").addEventListener("click", () => {
+      state.use24Hour = !state.use24Hour;
+      try {
+        localStorage.setItem("py_bus_fmt", state.use24Hour ? "24" : "12");
+      } catch (_) {}
+      updateClock();
+      renderView();
+    });
+
+    // =========================================================================
+    // INIT
+    // =========================================================================
+    try {
+      history.replaceState({ depth: 1 }, "");
+    } catch (_) {}
+    updateClock();
+    setInterval(updateClock, 30000);
+    renderView();
+    loadLiveSheet(false);
+  </script>
+</body>
+</html>
