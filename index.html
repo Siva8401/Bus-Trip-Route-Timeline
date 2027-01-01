@@ -294,6 +294,31 @@
       return "--:--";
     }
 
+    function formatSingleTime(time12, time24) {
+      return formatDisplayTime({ time12, time24 });
+    }
+
+    function formatStopTimeRange(stop) {
+      const arr = formatSingleTime(stop.time12, stop.time24);
+      if (stop.haltMins > 0) {
+        const dep = formatSingleTime(stop.depTime12, stop.depTime24);
+        return `${arr} – ${dep}`;
+      }
+      return arr;
+    }
+
+    function getStopStatus(stop) {
+      const now = getNowMinutes();
+      const arrMins = typeof stop.arrMins === "number" ? stop.arrMins : parseTimeToMinutes(stop.time24, stop.time12);
+      const depMins = typeof stop.depMins === "number" ? stop.depMins : arrMins;
+
+      if (stop.haltMins > 0 && now >= arrMins && now <= depMins) {
+        const depLabel = formatSingleTime(stop.depTime12, stop.depTime24);
+        return { label: `Halted · dep ${depLabel}`, upcoming: true, halted: true };
+      }
+      return { ...formatCountdown(depMins), halted: false };
+    }
+
     function formatCountdown(mins) {
       const diff = mins - getNowMinutes();
       if (diff < 0) return { label: "Departed", upcoming: false };
@@ -423,25 +448,70 @@
       if (rows.length < 4) {
         throw new Error("Sheet needs at least 4 rows (Rows 1–3 headers + Row 4+ timings).");
       }
+
+      // Auto-detect header rows (handles &headers=0 as well as extra blank rows above Row 1)
+      let routeNoRowIdx = 2;
+      for (let r = 0; r < Math.min(10, rows.length); r++) {
+        const label = ((rows[r][0] || "") + " " + (rows[r][1] || "")).toLowerCase();
+        if (label.includes("route no") || label.includes("bus name")) {
+          routeNoRowIdx = r;
+          break;
+        }
+      }
+      const routeNameRowIdx = Math.max(0, routeNoRowIdx - 1);
+      const vehicleRowIdx = Math.max(0, routeNoRowIdx - 2);
+      const dataStartIdx = routeNoRowIdx + 1;
+
       const parsedRoutes = [];
-      const maxCols = Math.max(rows[0].length, rows[1].length, rows[2].length);
+      const maxCols = Math.max(
+        (rows[vehicleRowIdx] || []).length,
+        (rows[routeNameRowIdx] || []).length,
+        (rows[routeNoRowIdx] || []).length
+      );
 
       for (let col = 2; col < maxCols; col++) {
-        const vehicleNumber = (rows[0][col] || "").trim();
-        const routeName = (rows[1][col] || "").replace(/\s+/g, " ").trim();
-        const routeNo = (rows[2][col] || "").trim();
+        const vehicleNumber = ((rows[vehicleRowIdx] && rows[vehicleRowIdx][col]) || "").trim();
+        const routeName = ((rows[routeNameRowIdx] && rows[routeNameRowIdx][col]) || "").replace(/\s+/g, " ").trim();
+        const routeNo = ((rows[routeNoRowIdx] && rows[routeNoRowIdx][col]) || "").trim();
         if (!routeNo) continue;
 
-        const stops = [];
-        for (let r = 3; r < rows.length; r++) {
+        const rawStops = [];
+        for (let r = dataStartIdx; r < rows.length; r++) {
           const place = ((rows[r] && rows[r][col]) || "").trim();
           if (!place) continue;
           const time12 = ((rows[r] && rows[r][0]) || "").trim();
           const time24 = ((rows[r] && rows[r][1]) || "").trim();
-          stops.push({ time12, time24, place });
+          const mins = parseTimeToMinutes(time24, time12);
+          rawStops.push({ time12, time24, place, mins });
         }
 
-        stops.sort((a, b) => parseTimeToMinutes(a.time24, a.time12) - parseTimeToMinutes(b.time24, b.time12));
+        rawStops.sort((a, b) => a.mins - b.mins);
+
+        // Merge consecutive 1-minute rows of the same place into Arrival -> Departure halt
+        const stops = [];
+        for (const item of rawStops) {
+          const prev = stops[stops.length - 1];
+          const samePlace = prev && prev.place.trim().toUpperCase() === item.place.trim().toUpperCase();
+          const isConsecutive = prev && (item.mins - prev.depMins) >= 0 && (item.mins - prev.depMins) <= 1;
+          if (samePlace && isConsecutive) {
+            prev.depTime12 = item.time12;
+            prev.depTime24 = item.time24;
+            prev.depMins = item.mins;
+            prev.haltMins = prev.depMins - prev.arrMins;
+          } else {
+            stops.push({
+              time12: item.time12,
+              time24: item.time24,
+              depTime12: item.time12,
+              depTime24: item.time24,
+              arrMins: item.mins,
+              depMins: item.mins,
+              haltMins: 0,
+              place: item.place
+            });
+          }
+        }
+
         parsedRoutes.push({
           routeNo,
           vehicleNumber: vehicleNumber || "—",
@@ -451,7 +521,7 @@
       }
 
       if (!parsedRoutes.length) {
-        throw new Error("No routes found in Row 3 starting from Column C.");
+        throw new Error("No routes found in Row 3 starting from Column C. Check that tab name is 'MASTER' and headers=0 is enabled.");
       }
       return parsedRoutes;
     }
@@ -589,7 +659,7 @@
       const nowMins = getNowMinutes();
 
       grid.innerHTML = filtered.map((r) => {
-        const nextStop = r.stops.find((s) => parseTimeToMinutes(s.time24, s.time12) >= nowMins);
+        const nextStop = r.stops.find((s) => (typeof s.depMins === "number" ? s.depMins : parseTimeToMinutes(s.time24, s.time12)) >= nowMins);
         return `
           <button type="button" data-open-route="${escapeHtml(r.routeNo)}"
             class="tap-card open-route-btn bg-white hover:border-[#0f4c81] border border-slate-200 rounded-2xl p-4 shadow-sm transition text-left flex flex-col justify-between gap-2.5 cursor-pointer min-h-[126px]">
@@ -631,8 +701,7 @@
 
       const stopsHtml = route.stops.length
         ? route.stops.map((s) => {
-            const mins = parseTimeToMinutes(s.time24, s.time12);
-            const cd = formatCountdown(mins);
+            const cd = getStopStatus(s);
             let isNext = false;
             if (cd.upcoming && !highlightedNext) {
               isNext = true;
@@ -643,24 +712,37 @@
               : cd.upcoming
                 ? "bg-[#0f4c81]"
                 : "bg-slate-300";
+            const isHalt = s.haltMins > 0;
+            const arrText = formatSingleTime(s.time12, s.time24);
+            const depText = formatSingleTime(s.depTime12, s.depTime24);
 
             return `
-              <div class="relative flex items-center gap-3.5 py-3 px-4 rounded-xl ${isNext ? "bg-amber-50/80" : ""}">
-                <div class="relative z-10 w-2.5 h-2.5 rounded-full shrink-0 ${dotClass}"></div>
-                <div class="w-20 shrink-0 font-bold text-sm tabular-nums ${cd.upcoming ? "text-slate-900" : "text-slate-400"}">
-                  ${escapeHtml(formatDisplayTime(s))}
+              <div class="relative flex items-start gap-3 py-3 px-4 rounded-xl ${isNext ? "bg-amber-50/80" : ""}">
+                <div class="relative z-10 w-2.5 h-2.5 rounded-full shrink-0 mt-1.5 ${dotClass}"></div>
+                <div class="w-24 shrink-0 tabular-nums">
+                  ${isHalt
+                    ? `<div class="text-xs font-bold ${cd.upcoming ? "text-slate-900" : "text-slate-400"}">${escapeHtml(arrText)}</div>
+                       <div class="text-[11px] font-semibold ${cd.upcoming ? "text-[#0f4c81]" : "text-slate-400"}">→ ${escapeHtml(depText)}</div>`
+                    : `<div class="text-sm font-bold ${cd.upcoming ? "text-slate-900" : "text-slate-400"}">${escapeHtml(arrText)}</div>`
+                  }
                 </div>
                 <div class="flex-1 min-w-0">
                   <p class="text-sm font-semibold ${cd.upcoming ? "text-slate-900" : "text-slate-500"}">
                     ${escapeHtml(s.place)}
                   </p>
+                  ${isHalt
+                    ? `<p class="text-[10px] font-semibold text-amber-700 mt-0.5">${s.haltMins} min halt · Arr ${escapeHtml(arrText)} / Dep ${escapeHtml(depText)}</p>`
+                    : ``
+                  }
                 </div>
-                <div class="shrink-0">
-                  ${isNext
-                    ? `<span class="text-[10px] font-bold bg-amber-500 text-white px-2 py-0.5 rounded-full">NEXT · ${escapeHtml(cd.label)}</span>`
-                    : cd.upcoming
-                      ? `<span class="text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full">${escapeHtml(cd.label)}</span>`
-                      : `<span class="text-[10px] text-slate-400">Departed</span>`}
+                <div class="shrink-0 mt-0.5">
+                  ${cd.halted
+                    ? `<span class="text-[10px] font-bold bg-amber-500 text-white px-2 py-0.5 rounded-full">${escapeHtml(cd.label)}</span>`
+                    : isNext
+                      ? `<span class="text-[10px] font-bold bg-amber-500 text-white px-2 py-0.5 rounded-full">NEXT · ${escapeHtml(cd.label)}</span>`
+                      : cd.upcoming
+                        ? `<span class="text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full">${escapeHtml(cd.label)}</span>`
+                        : `<span class="text-[10px] text-slate-400">Departed</span>`}
                 </div>
               </div>`;
           }).join("")
@@ -704,7 +786,7 @@
       if (copyBtn) {
         copyBtn.addEventListener("click", () => {
           const text = `Route ${route.routeNo} (${route.vehicleNumber}) — ${route.routeName}\n` +
-            route.stops.map((s) => `${formatDisplayTime(s)} - ${s.place}`).join("\n");
+            route.stops.map((s) => `${formatStopTimeRange(s)}${s.haltMins > 0 ? ` (${s.haltMins} min halt)` : ""} - ${s.place}`).join("\n");
           copyToClipboard(text, `Copied Route ${route.routeNo}`);
         });
       }
@@ -755,8 +837,8 @@
       state.routes.forEach((r) => {
         r.stops.forEach((s) => {
           if (s.place.trim().toUpperCase() === target) {
-            const mins = parseTimeToMinutes(s.time24, s.time12);
-            const cd = formatCountdown(mins);
+            const mins = typeof s.arrMins === "number" ? s.arrMins : parseTimeToMinutes(s.time24, s.time12);
+            const cd = getStopStatus(s);
             if (state.onlyUpcoming && !cd.upcoming) return;
             matches.push({ routeNo: r.routeNo, vehicleNumber: r.vehicleNumber, routeName: r.routeName, stop: s, mins, cd });
           }
@@ -783,13 +865,15 @@
             <div class="min-w-0 flex-1">
               <div class="flex items-center gap-2">
                 <span class="text-sm font-extrabold tabular-nums ${m.cd.upcoming ? "text-[#0f4c81]" : "text-slate-400"}">
-                  ${escapeHtml(formatDisplayTime(m.stop))}
+                  ${escapeHtml(formatStopTimeRange(m.stop))}
                 </span>
                 ${m.cd.upcoming
-                  ? `<span class="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full">${escapeHtml(m.cd.label)}</span>`
+                  ? `<span class="text-[10px] font-bold ${m.cd.halted ? "text-white bg-amber-500" : "text-emerald-700 bg-emerald-50"} px-2 py-0.5 rounded-full">${escapeHtml(m.cd.label)}</span>`
                   : `<span class="text-[10px] text-slate-400">Departed</span>`}
               </div>
-              <p class="text-[11px] text-slate-500 truncate mt-0.5">${escapeHtml(m.routeName)}</p>
+              <p class="text-[11px] text-slate-500 truncate mt-0.5">
+                ${escapeHtml(m.routeName)}${m.stop.haltMins > 0 ? ` · ${m.stop.haltMins} min halt` : ""}
+              </p>
             </div>
             <i data-lucide="chevron-right" class="w-4 h-4 text-slate-300 shrink-0"></i>
           </button>`).join("") +
